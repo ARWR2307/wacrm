@@ -30,6 +30,10 @@ import {
   type MediaKind,
 } from '@/lib/whatsapp/meta-api';
 import {
+  isOpenWAConfigured,
+  sendOpenWATextMessage,
+} from '@/lib/whatsapp/openwa';
+import {
   validateInteractivePayload,
   interactivePayloadPreviewText,
   type InteractiveMessagePayload,
@@ -257,6 +261,58 @@ export async function sendMessageToConversation(
   const sendTarget = resolvedTarget.target;
   const hasValidPhone = resolvedTarget.isPhone;
   const sanitizedPhone = hasValidPhone ? sendTarget : '';
+
+  // If OpenWA is configured (no Meta Developer account), send text replies
+  // straight through the OpenWA gateway and skip Meta config lookup.
+  if (isOpenWAConfigured() && messageType === 'text' && hasValidPhone) {
+    let openwaMessageId = '';
+    try {
+      const result = await sendOpenWATextMessage({
+        to: sanitizedPhone,
+        text: contentText!,
+      });
+      openwaMessageId = result.messageId;
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unknown OpenWA error';
+      throw new SendMessageError('openwa_error', `OpenWA error: ${message}`, 502);
+    }
+
+    const { data: messageRecord, error: msgError } = await db
+      .from('messages')
+      .insert({
+        conversation_id: conversationId,
+        sender_type: 'agent',
+        sender_id: senderId ?? null,
+        content_type: 'text',
+        content_text: contentText ?? null,
+        message_id: openwaMessageId,
+        status: 'sent',
+        reply_to_message_id: replyToMessageId || null,
+      })
+      .select()
+      .single();
+
+    if (msgError) {
+      throw new SendMessageError(
+        'db_error',
+        `Message sent via OpenWA but failed to save to DB: ${msgError.message}`,
+        500
+      );
+    }
+
+    await db
+      .from('conversations')
+      .update({
+        last_message_text: contentText ?? '',
+        last_message_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', conversationId)
+      .eq('account_id', accountId);
+
+    return { messageId: messageRecord.id, whatsappMessageId: openwaMessageId };
+  }
 
   // WhatsApp config, account-scoped.
   const { data: config, error: configError } = await supabaseAdmin()
