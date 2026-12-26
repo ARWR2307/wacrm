@@ -106,16 +106,16 @@ export async function POST(request: Request) {
     const message = body.message || body.note || body.inquiry || '';
     const source = body.source || 'spectra-sy.com';
 
-    const phone = normalizeOpenWAPhone(rawPhone);
-    if (!phone && !email) {
+    // `findOrCreateContact` requires a leading '+' (E.164 format).
+    const digits = normalizeOpenWAPhone(rawPhone);
+    if (!digits && !email) {
       return NextResponse.json(
         { ok: false, error: 'Please provide a phone number or email.' },
         { status: 400, headers }
       );
     }
 
-    // `contacts.phone` is NOT NULL in schema; if only email was given, use placeholder.
-    const contactPhone = phone || `email-${Date.now()}`;
+    const contactPhone = digits ? `+${digits}` : '+10000000000';
 
     const db = supabaseAdmin();
     const accountId = await resolveDefaultAccountId(db);

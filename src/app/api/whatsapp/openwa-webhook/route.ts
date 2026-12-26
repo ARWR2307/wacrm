@@ -153,7 +153,7 @@ async function handleAdminCommand(
     const name = rest.slice(1).join(' ').trim();
     if (!phone) return 'Usage: /add <phone> <name>';
     const { created } = await findOrCreateContact(db, accountId, auditUserId, {
-      phone,
+      phone: `+${phone}`,
       name: name || undefined,
     });
     return created
@@ -207,7 +207,7 @@ export async function POST(request: Request) {
     }
 
     const inbound = parseOpenWAPayload(payload);
-    if (!inbound || inbound.fromMe || inbound.isGroup) {
+    if (!inbound || inbound.isGroup) {
       return NextResponse.json({ ok: true, ignored: true });
     }
 
@@ -218,9 +218,15 @@ export async function POST(request: Request) {
     }
     const auditUserId = await resolveAuditUserId(db, accountId);
 
-    // Admin Remote Control commands (locked strictly to ADMIN_WHATSAPP_NUMBER).
+    // Allow Admin Remote Control slash-commands from:
+    //  - your own WhatsApp (`fromMe: true` — "Message yourself", no 2nd number needed!), OR
+    //  - the configured ADMIN_WHATSAPP_NUMBER.
+    // Bot replies never start with '/', so there is no reply loop.
     const adminPhone = normalizeOpenWAPhone(process.env.ADMIN_WHATSAPP_NUMBER);
-    if (adminPhone && inbound.from === adminPhone && inbound.text.startsWith('/')) {
+    const isAdminSender =
+      inbound.fromMe || (Boolean(adminPhone) && inbound.from === adminPhone);
+
+    if (isAdminSender && inbound.text.startsWith('/')) {
       const reply = await handleAdminCommand(db, accountId, auditUserId, inbound.text);
       if (reply && isOpenWAConfigured()) {
         await sendOpenWATextMessage({ to: inbound.from, text: reply });
@@ -228,8 +234,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, command: true, replied: Boolean(reply) });
     }
 
+    // Ignore non-command outgoing echoes (`fromMe`) so we don't duplicate agent replies.
+    if (inbound.fromMe) {
+      return NextResponse.json({ ok: true, ignored: true });
+    }
+
     const { id: contactId } = await findOrCreateContact(db, accountId, auditUserId, {
-      phone: inbound.from,
+      phone: `+${inbound.from}`,
       name: inbound.senderName || undefined,
     });
 
