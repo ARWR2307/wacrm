@@ -40,11 +40,18 @@ interface ParsedInbound {
   messageId: string;
   fromMe: boolean;
   isGroup: boolean;
+  session: string;
 }
 
 function parseOpenWAPayload(payload: Record<string, unknown>): ParsedInbound | null {
   const data = (payload.data as Record<string, unknown> | undefined) ?? payload;
   const msg = (data.message as Record<string, unknown> | undefined) ?? data;
+  const session =
+    (typeof payload.session === 'string' && payload.session) ||
+    (typeof payload.sessionId === 'string' && payload.sessionId) ||
+    (typeof data.session === 'string' && data.session) ||
+    (typeof data.sessionId === 'string' && data.sessionId) ||
+    '';
 
   const fromMe = Boolean(data.fromMe ?? msg.fromMe ?? (data.key as Record<string, unknown> | undefined)?.fromMe);
   const rawFrom =
@@ -91,6 +98,7 @@ function parseOpenWAPayload(payload: Record<string, unknown>): ParsedInbound | n
     messageId,
     fromMe,
     isGroup,
+    session: session.trim(),
   };
 }
 
@@ -229,7 +237,20 @@ export async function POST(request: Request) {
     if (isAdminSender && inbound.text.startsWith('/')) {
       const reply = await handleAdminCommand(db, accountId, auditUserId, inbound.text);
       if (reply && isOpenWAConfigured()) {
-        await sendOpenWATextMessage({ to: inbound.from, text: reply });
+        try {
+          await sendOpenWATextMessage({
+            to: inbound.from,
+            text: reply,
+            session: inbound.session || undefined,
+          });
+        } catch (sendErr) {
+          const msg = sendErr instanceof Error ? sendErr.message : String(sendErr);
+          console.error('[api/whatsapp/openwa-webhook] OpenWA reply failed:', msg);
+          return NextResponse.json(
+            { ok: false, command: true, error: `OpenWA reply failed: ${msg}` },
+            { status: 502 }
+          );
+        }
       }
       return NextResponse.json({ ok: true, command: true, replied: Boolean(reply) });
     }

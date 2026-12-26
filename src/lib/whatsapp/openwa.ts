@@ -42,8 +42,10 @@ export function normalizeOpenWAPhone(raw: string | null | undefined): string {
 export async function sendOpenWATextMessage(opts: {
   to: string;
   text: string;
+  session?: string;
 }): Promise<{ messageId: string }> {
-  const { baseUrl, apiKey, session } = getOpenWAConfig();
+  const { baseUrl, apiKey, session: defaultSession } = getOpenWAConfig();
+  const session = (opts.session ?? '').trim() || defaultSession;
   if (!baseUrl) {
     throw new Error('OPENWA_BASE_URL is not configured');
   }
@@ -65,14 +67,10 @@ export async function sendOpenWATextMessage(opts: {
   const endpoints: Array<{ url: string; body: Record<string, unknown> }> = [
     {
       url: `${baseUrl}/api/sessions/${encodeURIComponent(session)}/messages/send-text`,
-      body: { chatId, to: digits, text: opts.text, message: opts.text },
+      body: { chatId, text: opts.text },
     },
     {
       url: `${baseUrl}/api/messages/send-text`,
-      body: { session, chatId, to: digits, text: opts.text, message: opts.text },
-    },
-    {
-      url: `${baseUrl}/sendText`,
       body: { session, chatId, text: opts.text },
     },
   ];
