@@ -180,21 +180,18 @@ async function handleAdminCommand(
       .limit(5);
 
     if (!data || data.length === 0) return 'No open conversations right now.';
-    const lines = data.map(
-      (
-        c: {
-          last_message_text: string | null;
-          unread_count: number | null;
-          contact: { name: string | null; phone: string } | null;
-        },
-        i: number
-      ) => {
-        const label = c.contact?.name || c.contact?.phone || 'Unknown';
-        const preview = (c.last_message_text || '').slice(0, 40);
-        const unread = (c.unread_count ?? 0) > 0 ? ` [${c.unread_count}]` : '';
-        return `${i + 1}. ${label}${unread}: ${preview}`;
-      }
-    );
+    const lines = data.map((c, i: number) => {
+      const rawContact = c.contact as
+        | { name?: string | null; phone?: string | null }
+        | Array<{ name?: string | null; phone?: string | null }>
+        | null;
+      const contactObj = Array.isArray(rawContact) ? rawContact[0] : rawContact;
+      const label = contactObj?.name || contactObj?.phone || 'Unknown';
+      const preview = String(c.last_message_text || '').slice(0, 40);
+      const unreadCount = Number(c.unread_count ?? 0);
+      const unread = unreadCount > 0 ? ` [${unreadCount}]` : '';
+      return `${i + 1}. ${label}${unread}: ${preview}`;
+    });
     return `Open chats:\n${lines.join('\n')}`;
   }
 
