@@ -134,10 +134,68 @@ async function handleAdminCommand(
   if (cmd === '/help') {
     return [
       'Spectra CRM Commands:',
-      '/leads — show latest 5 contacts',
+      '/stats — total contacts, open chats & deals',
+      '/leads — latest 5 contacts',
+      '/open — latest 5 open conversations',
       '/add <phone> <name> — add a contact',
       '/find <name or phone> — search contacts',
+      '/note <phone> <text> — add a note to a contact',
+      '/del <phone> — delete a contact',
     ].join('\n');
+  }
+
+  if (cmd === '/stats') {
+    const [{ count: contactsCount }, { count: openChatsCount }, { count: dealsCount }] =
+      await Promise.all([
+        db
+          .from('contacts')
+          .select('*', { count: 'exact', head: true })
+          .eq('account_id', accountId),
+        db
+          .from('conversations')
+          .select('*', { count: 'exact', head: true })
+          .eq('account_id', accountId)
+          .eq('status', 'open'),
+        db
+          .from('deals')
+          .select('*', { count: 'exact', head: true })
+          .eq('account_id', accountId),
+      ]);
+
+    return [
+      'Spectra CRM Stats:',
+      `• Contacts: ${contactsCount ?? 0}`,
+      `• Open chats: ${openChatsCount ?? 0}`,
+      `• Deals: ${dealsCount ?? 0}`,
+    ].join('\n');
+  }
+
+  if (cmd === '/open') {
+    const { data } = await db
+      .from('conversations')
+      .select('last_message_text, unread_count, contact:contacts(name, phone)')
+      .eq('account_id', accountId)
+      .eq('status', 'open')
+      .order('last_message_at', { ascending: false })
+      .limit(5);
+
+    if (!data || data.length === 0) return 'No open conversations right now.';
+    const lines = data.map(
+      (
+        c: {
+          last_message_text: string | null;
+          unread_count: number | null;
+          contact: { name: string | null; phone: string } | null;
+        },
+        i: number
+      ) => {
+        const label = c.contact?.name || c.contact?.phone || 'Unknown';
+        const preview = (c.last_message_text || '').slice(0, 40);
+        const unread = (c.unread_count ?? 0) > 0 ? ` [${c.unread_count}]` : '';
+        return `${i + 1}. ${label}${unread}: ${preview}`;
+      }
+    );
+    return `Open chats:\n${lines.join('\n')}`;
   }
 
   if (cmd === '/leads') {
@@ -186,6 +244,54 @@ async function handleAdminCommand(
           `• ${c.name || 'Unnamed'} — ${c.phone}${c.email ? ` (${c.email})` : ''}`
       )
       .join('\n');
+  }
+
+  if (cmd === '/note') {
+    const phone = normalizeOpenWAPhone(rest[0]);
+    const noteText = rest.slice(1).join(' ').trim();
+    if (!phone || !noteText) return 'Usage: /note <phone> <text>';
+
+    const { data: contact } = await db
+      .from('contacts')
+      .select('id, name, phone')
+      .eq('account_id', accountId)
+      .ilike('phone', `%${phone}`)
+      .limit(1)
+      .maybeSingle();
+
+    if (!contact) return `No contact found for ${phone}.`;
+
+    const { error } = await db.from('contact_notes').insert({
+      contact_id: contact.id,
+      user_id: auditUserId,
+      note_text: noteText,
+    });
+    if (error) return `Failed to save note: ${error.message}`;
+    return `Saved note on ${contact.name || contact.phone}.`;
+  }
+
+  if (cmd === '/del') {
+    const phone = normalizeOpenWAPhone(rest[0]);
+    if (!phone) return 'Usage: /del <phone>';
+
+    const { data: contact } = await db
+      .from('contacts')
+      .select('id, name, phone')
+      .eq('account_id', accountId)
+      .ilike('phone', `%${phone}`)
+      .limit(1)
+      .maybeSingle();
+
+    if (!contact) return `No contact found for ${phone}.`;
+
+    const { error } = await db
+      .from('contacts')
+      .delete()
+      .eq('id', contact.id)
+      .eq('account_id', accountId);
+
+    if (error) return `Failed to delete contact: ${error.message}`;
+    return `Deleted contact: ${contact.name || contact.phone} (${contact.phone}).`;
   }
 
   return null;
