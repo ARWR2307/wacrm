@@ -330,12 +330,15 @@ export async function POST(request: Request) {
     const auditUserId = await resolveAuditUserId(db, accountId);
 
     // Allow Admin Remote Control slash-commands from:
-    //  - your own WhatsApp (`fromMe: true` — "Message yourself", no 2nd number needed!), OR
-    //  - the configured ADMIN_WHATSAPP_NUMBER.
+    //  - your own WhatsApp (`fromMe: true` — "Message yourself"), OR
+    //  - any number listed in ADMIN_WHATSAPP_NUMBER (comma-separated, e.g. "96391...,96392...").
     // Bot replies never start with '/', so there is no reply loop.
-    const adminPhone = normalizeOpenWAPhone(process.env.ADMIN_WHATSAPP_NUMBER);
+    const adminPhones = (process.env.ADMIN_WHATSAPP_NUMBER ?? '')
+      .split(',')
+      .map((p) => normalizeOpenWAPhone(p))
+      .filter(Boolean);
     const isAdminSender =
-      inbound.fromMe || (Boolean(adminPhone) && inbound.from === adminPhone);
+      inbound.fromMe || adminPhones.includes(inbound.from);
 
     if (isAdminSender && inbound.text.startsWith('/')) {
       const reply = await handleAdminCommand(db, accountId, auditUserId, inbound.text);
